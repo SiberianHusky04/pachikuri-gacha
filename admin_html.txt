@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ぱちくり村 ガチャ管理画面</title>
+  <style>
+    :root {
+      --bg: #11161d; --panel: #1b2430; --accent: #ff4655;
+      --ok: #22c55e; --text: #f3f4f6; --muted: #9ca3af; --border: #2f3b4c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, sans-serif;
+      background: var(--bg); color: var(--text); padding: 24px 16px 80px;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; }
+    h1 { margin: 0 0 16px; font-size: 1.4rem; }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px; margin-bottom: 16px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    input, button {
+      border-radius: 8px; padding: 10px 12px; font-size: 0.95rem;
+    }
+    input {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      flex: 1; min-width: 160px;
+    }
+    button { border: 0; font-weight: 700; cursor: pointer; }
+    .add { background: #3b82f6; color: #fff; }
+    .save { background: var(--ok); color: #052e16; }
+    .del { background: #ef4444; color: #fff; padding: 7px 12px; font-size: 0.85rem; }
+    .list { display: flex; flex-direction: column; gap: 10px; }
+    .item {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px;
+    }
+    .roles { display: flex; gap: 6px; flex-wrap: wrap; font-size: 0.82rem; color: var(--muted); }
+    .roles label { display: inline-flex; gap: 3px; align-items: center; cursor: pointer; }
+    .status { margin-top: 12px; color: var(--muted); font-size: 0.9rem; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>ぱちくり村 ガチャ管理画面</h1>
+
+    <div class="panel" id="lockBox">
+      <div class="row">
+        <input type="password" id="pinInput" placeholder="管理PINを入力" />
+        <button class="add" id="unlockBtn">解除</button>
+      </div>
+      <div class="status" id="lockMsg"></div>
+    </div>
+
+    <div id="appBox" class="hidden">
+      <div class="panel">
+        <div class="row">
+          <input type="text" id="newName" placeholder="新しいメンバー名" />
+          <input type="text" id="newNote" placeholder="メモ（任意：メインキャラなど）" />
+          <button class="add" id="addBtn">追加</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="list" id="memberList"></div>
+        <div class="row" style="margin-top: 14px;">
+          <button class="save" id="saveBtn">Supabaseに保存する</button>
+          <button class="add" id="reloadBtn" type="button">再読み込み</button>
+        </div>
+        <div class="status" id="status"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ▼ ここだけ書き換える ▼
+    const SUPABASE_URL = "https://ltdvqqbapuokeyababrr.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_SLVF3J40cksa0GHZo9gX4w_vzUAJh_2";
+    const ADMIN_PIN = "4950";
+    // ▲ ここまで ▲
+
+    const ROLE_OPTIONS = ["デュエリスト", "イニシエーター", "コントローラー", "センチネル"];
+    let members = [];
+
+    function headers() {
+      return {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        "Content-Type": "application/json"
+      };
+    }
+
+    function unlock() {
+      const val = document.getElementById("pinInput").value;
+      if (val !== ADMIN_PIN) {
+        document.getElementById("lockMsg").textContent = "PINが違うよ";
+        return;
+      }
+      sessionStorage.setItem("pachikuri_pin_ok", "1");
+      document.getElementById("lockBox").classList.add("hidden");
+      document.getElementById("appBox").classList.remove("hidden");
+      loadMembers();
+    }
+
+    async function loadMembers() {
+      const status = document.getElementById("status");
+      status.textContent = "読み込み中...";
+      try {
+        const res = await fetch(
+          `${SUPABASE_URL}/rest/v1/pachikuri_members?id=eq.main&select=payload`,
+          { headers: headers() }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status} (${await res.text()})`);
+        const rows = await res.json();
+        members = Array.isArray(rows?.[0]?.payload) ? rows[0].payload : [];
+        render();
+        status.textContent = `${members.length}人読み込み完了`;
+      } catch (err) {
+        status.textContent = `読み込み失敗: ${err.message}`;
+      }
+    }
+
+    function render() {
+      const list = document.getElementById("memberList");
+      list.innerHTML = members.map((m, i) => `
+        <div class="item">
+          <input type="text" value="${escapeAttr(m.name || "")}" data-i="${i}" data-field="name" placeholder="名前" />
+          <input type="text" value="${escapeAttr(m.note || "")}" data-i="${i}" data-field="note" placeholder="メモ" />
+          <div class="roles">
+            ${ROLE_OPTIONS.map(r => {
+              const checked = Array.isArray(m.roles) && m.roles.includes(r) ? "checked" : "";
+              return `<label><input type="checkbox" data-i="${i}" data-role="${r}" ${checked} />${r}</label>`;
+            }).join("")}
+          </div>
+          <button class="del" data-del="${i}">削除</button>
+        </div>
+      `).join("");
+    }
+
+    async function saveMembers() {
+      const status = document.getElementById("status");
+      status.textContent = "保存中...";
+      try {
+        const res = await fetch(
+          `${SUPABASE_URL}/rest/v1/pachikuri_members?on_conflict=id`,
+          {
+            method: "POST",
+            headers: { ...headers(), Prefer: "resolution=merge-duplicates,return=representation" },
+            body: JSON.stringify([{
+              id: "main",
+              payload: members,
+              updated_at: new Date().toISOString()
+            }])
+          }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status} (${await res.text()})`);
+        status.textContent = "Supabaseに保存したよ！";
+      } catch (err) {
+        status.textContent = `保存失敗: ${err.message}`;
+      }
+    }
+
+    function escapeAttr(str) {
+      return String(str).replace(/"/g, "&quot;");
+    }
+
+    document.getElementById("unlockBtn").addEventListener("click", unlock);
+    document.getElementById("reloadBtn").addEventListener("click", loadMembers);
+    document.getElementById("saveBtn").addEventListener("click", saveMembers);
+
+    document.getElementById("addBtn").addEventListener("click", () => {
+      const nameEl = document.getElementById("newName");
+      const noteEl = document.getElementById("newNote");
+      const name = nameEl.value.trim();
+      if (!name) return;
+      members.push({ name, roles: [], note: noteEl.value.trim() });
+      nameEl.value = "";
+      noteEl.value = "";
+      render();
+    });
+
+    document.getElementById("memberList").addEventListener("input", (e) => {
+      const i = Number(e.target.dataset.i);
+      const field = e.target.dataset.field;
+      if (!Number.isNaN(i) && field && members[i]) {
+        members[i][field] = e.target.value;
+      }
+    });
+
+    document.getElementById("memberList").addEventListener("change", (e) => {
+      const i = Number(e.target.dataset.i);
+      const role = e.target.dataset.role;
+      if (!Number.isNaN(i) && role && members[i]) {
+        const set = new Set(Array.isArray(members[i].roles) ? members[i].roles : []);
+        if (e.target.checked) set.add(role); else set.delete(role);
+        members[i].roles = [...set];
+      }
+    });
+
+    document.getElementById("memberList").addEventListener("click", (e) => {
+      const delIdx = e.target.dataset.del;
+      if (delIdx !== undefined) {
+        members.splice(Number(delIdx), 1);
+        render();
+      }
+    });
+
+    if (sessionStorage.getItem("pachikuri_pin_ok") === "1") {
+      document.getElementById("lockBox").classList.add("hidden");
+      document.getElementById("appBox").classList.remove("hidden");
+      loadMembers();
+    }
+  </script>
+</body>
+</html>
